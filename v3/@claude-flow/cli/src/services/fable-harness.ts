@@ -24,11 +24,20 @@
  *   4. pass `--max-budget-usd` as a hard per-call cap and stop launching batches
  *      once the cumulative measured spend reaches the caller's budget;
  *   5. be OPT-IN and OFF BY DEFAULT — nothing here runs unless a caller
- *      explicitly constructs the harness AND provides a budget cap.
+ *      explicitly constructs the harness AND provides a budget cap;
+ *   6. require an EXPLICIT, PER-RUN OPT-IN before any Fable-5 spawn. Fable 5
+ *      costs usage credits, so it is never selected automatically: on top of the
+ *      budget cap, the operator must set `RUFLO_FABLE_ENABLED` (1/true/yes/on)
+ *      — or a caller must pass `explicitOptIn: true` — for a real
+ *      `claude -p --model claude-fable-5` call to happen. Without that explicit
+ *      signal the harness reports disabled and spawns nothing (callers degrade
+ *      to their $0 structural fallback).
  *
  * SAFETY: constructing this class spends nothing. Only `judgeBatch` /
- * `reflectFailures` spawn `claude`, and only when `maxBudgetUsd > 0`. The
- * `spawnClaude` implementation is injectable so tests never touch the real CLI.
+ * `reflectFailures` / `adviseCoPilotTip` spawn `claude`, and only when
+ * `maxBudgetUsd > 0` AND Fable is explicitly enabled (env or `explicitOptIn`).
+ * The `spawnClaude` implementation is injectable so tests never touch the real
+ * CLI.
  *
  * @module services/fable-harness
  */
@@ -52,6 +61,26 @@ export const FABLE_COST_MODEL = {
   /** The judge model. */
   model: 'claude-fable-5',
 } as const;
+
+/**
+ * Env var that must be explicitly set (truthy) for ANY Fable-5 spawn to run.
+ * Fable 5 costs usage credits, so it is off by default and never auto-selected;
+ * the operator opts in per run/session. Kept as a named export so callers and
+ * docs share one source of truth for the switch.
+ */
+export const FABLE_ENABLE_ENV = 'RUFLO_FABLE_ENABLED';
+
+/**
+ * True only when the operator has explicitly opted into Fable-5 spend via the
+ * `RUFLO_FABLE_ENABLED` env var (accepts 1/true/yes/on, case-insensitive).
+ * Unset/empty/anything else ⇒ false. This is the runtime "explicitly ask me
+ * first" gate; a caller can also opt in programmatically via the harness
+ * `explicitOptIn` option (e.g. a command run only after the user asked).
+ */
+export function fableExplicitlyEnabled(): boolean {
+  const v = (process.env[FABLE_ENABLE_ENV] ?? '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+}
 
 /**
  * Estimate the USD cost of judging `itemCount` items in batches of `batchSize`.
@@ -162,6 +191,13 @@ export interface FableHarnessOptions {
   timeoutMs?: number;
   /** Injected spawner for tests; defaults to the real `claude` CLI. */
   spawnClaude?: ClaudeSpawnFn;
+  /**
+   * Explicit, programmatic opt-in for Fable-5 spend, equivalent to the
+   * `RUFLO_FABLE_ENABLED` env var. Pass `true` ONLY from a path the user just
+   * explicitly asked for. Leave unset to require the env opt-in. Fable never
+   * spawns unless this OR the env var is set (in addition to `maxBudgetUsd`).
+   */
+  explicitOptIn?: boolean;
 }
 
 // ── Prompt templates (carried via --append-system-prompt) ────────────────────
@@ -263,6 +299,7 @@ export class FableHarness {
   private readonly maxBudgetUsd: number;
   private readonly timeoutMs: number;
   private readonly spawnClaude: ClaudeSpawnFn;
+  private readonly explicitOptIn: boolean;
   private spentUsd = 0;
 
   constructor(opts: FableHarnessOptions = {}) {
@@ -271,6 +308,7 @@ export class FableHarness {
     this.maxBudgetUsd = opts.maxBudgetUsd ?? 0;
     this.timeoutMs = opts.timeoutMs ?? 5 * 60 * 1000;
     this.spawnClaude = opts.spawnClaude ?? defaultSpawnClaude;
+    this.explicitOptIn = opts.explicitOptIn === true;
   }
 
   /** Cumulative measured spend across all calls this harness has made. */
@@ -278,9 +316,16 @@ export class FableHarness {
     return Number(this.spentUsd.toFixed(4));
   }
 
-  /** True when a positive budget cap is configured (a precondition for any spend). */
+  /**
+   * True only when Fable-5 is allowed to spend: a positive budget cap AND an
+   * explicit operator opt-in (the `RUFLO_FABLE_ENABLED` env var or the
+   * `explicitOptIn` constructor option). Both gates are required — Fable 5
+   * costs usage credits and is never invoked automatically. When this returns
+   * false, `judgeBatch`/`reflectFailures`/`adviseCoPilotTip` spawn nothing and
+   * callers degrade to their $0 fallback.
+   */
   isEnabled(): boolean {
-    return this.maxBudgetUsd > 0;
+    return this.maxBudgetUsd > 0 && (this.explicitOptIn || fableExplicitlyEnabled());
   }
 
   /**

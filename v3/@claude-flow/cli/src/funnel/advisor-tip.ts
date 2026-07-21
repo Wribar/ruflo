@@ -6,13 +6,16 @@
  *
  * This is the ONE insight source that spends real money and makes a real
  * network call — every other source in insights.ts is synchronous, local,
- * $0 by construction. Three hard gates keep that safe:
+ * $0 by construction. Four hard gates keep that safe:
  *   1. consent: 'advisor-tips' domain (types.ts/consent.ts), never bundled
  *      with anything else, off by default.
- *   2. cooldown: at most once per ADVISOR_REFRESH_TTL_MS regardless of how
+ *   2. explicit Fable opt-in: FableHarness stays disabled — spawns NOTHING —
+ *      unless RUFLO_FABLE_ENABLED is set (fable-harness.ts). Consent alone
+ *      never spends; the operator must explicitly opt into Fable-5 credits.
+ *   3. cooldown: at most once per ADVISOR_REFRESH_TTL_MS regardless of how
  *      many sessions run in that window — a file-based TTL checked BEFORE
  *      spawning, not a per-call budget hope.
- *   3. budget: FableHarness's own --max-budget-usd hard cap, passed through
+ *   4. budget: FableHarness's own --max-budget-usd hard cap, passed through
  *      to the underlying `claude -p` call.
  *
  * The snapshot sent to the model is built ONLY from the same structural

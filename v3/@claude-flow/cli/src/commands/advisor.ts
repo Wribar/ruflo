@@ -16,6 +16,7 @@ import { hasConsent, recordConsent, revokeConsent } from '../funnel/consent.js';
 import { recordFunnelEvent } from '../funnel/events.js';
 import { getInstalledCliVersion } from '../init/helper-refresh.js';
 import { readAdvisorTip, ADVISOR_DEFAULT_BUDGET_USD } from '../funnel/advisor-tip.js';
+import { FABLE_ENABLE_ENV, fableExplicitlyEnabled } from '../services/fable-harness.js';
 
 const ADVISOR_DISCLOSURE = [
   'Enabling the co-pilot advisor tip.',
@@ -28,6 +29,10 @@ const ADVISOR_DISCLOSURE = [
   '',
   `This is a real, metered API call (~$${ADVISOR_DEFAULT_BUDGET_USD.toFixed(2)} budget cap per`,
   'refresh, at most once/day). Disable anytime: ruflo advisor disable',
+  '',
+  'Fable 5 costs usage credits, so consent alone does NOT spend: the advisor',
+  'stays dormant until you ALSO explicitly opt in per session by setting',
+  `${FABLE_ENABLE_ENV}=1. Leave it unset and no Fable call is ever made.`,
 ].join('\n');
 
 const enableSub: Command = {
@@ -49,8 +54,9 @@ const enableSub: Command = {
     }
     recordConsent('advisor-tips', true, 'advisor-enable');
     recordFunnelEvent('advisor_tip_enabled', 'statusline', getInstalledCliVersion());
-    output.printSuccess('Advisor tip enabled.');
-    output.writeln('It refreshes at most once/day, in the background, on session-restore.');
+    output.printSuccess('Advisor tip consent granted.');
+    output.writeln(`Fable stays dormant until you also set ${FABLE_ENABLE_ENV}=1 (per session).`);
+    output.writeln('When both are set it refreshes at most once/day, in the background, on session-restore.');
     output.writeln('Disable anytime: ruflo advisor disable');
     return { success: true, data: { confirmed: true } };
   },
@@ -72,15 +78,20 @@ const statusSub: Command = {
   description: 'Show advisor-tip consent state and the current cached tip',
   action: async (): Promise<CommandResult> => {
     const consented = hasConsent('advisor-tips');
+    const fableEnabled = fableExplicitlyEnabled();
     output.writeln(`Advisor tip consent: ${consented ? 'granted' : 'not granted'}`);
+    output.writeln(`Fable spend opt-in (${FABLE_ENABLE_ENV}): ${fableEnabled ? 'set' : 'not set — dormant'}`);
+    if (consented && !fableEnabled) {
+      output.writeln(`Consent is granted but Fable is dormant: set ${FABLE_ENABLE_ENV}=1 to allow tips.`);
+    }
     const tip = consented ? readAdvisorTip() : null;
     if (tip) {
       output.writeln(`Current tip: ${tip.headline}`);
       if (tip.detail) output.writeln(`  ${tip.detail}`);
-    } else if (consented) {
+    } else if (consented && fableEnabled) {
       output.writeln('No cached tip yet (refreshes at most once/day on session-restore).');
     }
-    return { success: true, data: { consented, tip } };
+    return { success: true, data: { consented, fableEnabled, tip } };
   },
 };
 

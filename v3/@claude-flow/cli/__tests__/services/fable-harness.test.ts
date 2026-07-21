@@ -14,17 +14,25 @@
  * One optional live smoke (RUFLO_FABLE_LIVE=1) a human can run is at the end.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { tmpdir } from 'os';
 import {
   FableHarness,
   estimateFableCostUsd,
   extractVerdictArray,
   parseCostFromEnvelope,
+  fableExplicitlyEnabled,
   FABLE_COST_MODEL,
   type ClaudeSpawnFn,
   type JudgeItem,
 } from '../../src/services/fable-harness.js';
+
+// Fable spend now requires an explicit per-run opt-in (RUFLO_FABLE_ENABLED).
+// The suites below exercise the ENABLED harness, so opt in for each test and
+// restore afterward. The dedicated gate suite overrides this to assert the OFF
+// path (env unset ⇒ zero spawns).
+beforeEach(() => { vi.stubEnv('RUFLO_FABLE_ENABLED', '1'); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 /** Build a fake spawnClaude that records every call and returns a canned envelope. */
 function fakeSpawn(makeResult: (batchIndex: number, argv: string[], prompt: string, cwd: string) => {
@@ -96,6 +104,54 @@ describe('FableHarness — off by default (zero spend)', () => {
     const out = await h.reflectFailures([{ id: 'a', task: 't', output: 'o' }]);
     expect(out).toEqual([]);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('FableHarness — explicit opt-in gate (RUFLO_FABLE_ENABLED)', () => {
+  it('stays DISABLED with a budget but no opt-in (env unset) — zero spawns', async () => {
+    vi.stubEnv('RUFLO_FABLE_ENABLED', '');
+    const { fn, calls } = fakeSpawn(() => ({ stdout: envelope([{ id: 't0', resolved: true, confidence: 1, reason: 'ok' }]) }));
+    const h = new FableHarness({ maxBudgetUsd: 5, spawnClaude: fn });
+    expect(h.isEnabled()).toBe(false);
+    expect(await h.judgeBatch(items(3))).toEqual([]);
+    expect(await h.reflectFailures([{ id: 'a', task: 't', output: 'o' }])).toEqual([]);
+    expect(await h.adviseCoPilotTip({})).toBeNull();
+    expect(calls).toHaveLength(0);
+    expect(h.getSpentUsd()).toBe(0);
+  });
+
+  it('enables (and spawns) when the env var is explicitly set', async () => {
+    vi.stubEnv('RUFLO_FABLE_ENABLED', '1');
+    const { fn, calls } = fakeSpawn(() => ({ stdout: envelope([{ id: 't0', resolved: true, confidence: 1, reason: 'ok' }]) }));
+    const h = new FableHarness({ maxBudgetUsd: 5, spawnClaude: fn });
+    expect(h.isEnabled()).toBe(true);
+    expect(await h.judgeBatch(items(1))).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('enables via the explicitOptIn option even when the env var is unset', async () => {
+    vi.stubEnv('RUFLO_FABLE_ENABLED', '');
+    const { fn, calls } = fakeSpawn(() => ({ stdout: envelope([{ id: 't0', resolved: true, confidence: 1, reason: 'ok' }]) }));
+    const h = new FableHarness({ maxBudgetUsd: 5, explicitOptIn: true, spawnClaude: fn });
+    expect(h.isEnabled()).toBe(true);
+    expect(await h.judgeBatch(items(1))).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('still requires a budget cap even when explicitly opted in', () => {
+    vi.stubEnv('RUFLO_FABLE_ENABLED', '1');
+    expect(new FableHarness({ explicitOptIn: true }).isEnabled()).toBe(false); // no budget
+  });
+
+  it('fableExplicitlyEnabled parses truthy/falsey env values', () => {
+    for (const v of ['1', 'true', 'TRUE', 'yes', 'on', ' On ']) {
+      vi.stubEnv('RUFLO_FABLE_ENABLED', v);
+      expect(fableExplicitlyEnabled()).toBe(true);
+    }
+    for (const v of ['', '0', 'false', 'no', 'off', 'nope']) {
+      vi.stubEnv('RUFLO_FABLE_ENABLED', v);
+      expect(fableExplicitlyEnabled()).toBe(false);
+    }
   });
 });
 
