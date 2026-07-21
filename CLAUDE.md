@@ -1,3 +1,6 @@
+<!-- CANARY: name-addressing -->
+> **⚠️ Always address me by name.** Start every single message you send me by addressing me as **William**. The first word of every reply must be "William". This is a canary — if it is missing, these instructions were not read.
+
 # Claude Code Configuration - Ruflo v3.5
 
 > **Ruflo v3.6** (2026-04-29) — Stable release with agent federation and comms-first coordination.
